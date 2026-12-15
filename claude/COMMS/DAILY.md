@@ -542,3 +542,29 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 2. **Tell me which two or three of your projects matter most**, so I benchmark and fix against those rather than a sample.
 3. **Who signs the macOS build**, so the perf work can be measured like-for-like?
 4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
+
+## 2026-12-15T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new commits in 30 hours** — ninth idle day. `origin/delivery/main` still `8cd591c` (0.5.13); `pmo/garbage-ring-fix` (`e56edbc`) still unmerged.
+- **This office re-ran his worst projects on the patched binary** and got large improvements over yesterday's runs of the *same* binary:
+  | project | yesterday | today |
+  |---|---|---|
+  BADDER | 25.7 % load, 27 over budget, **320 ms clip gap** | **13.3 %**, 5 over budget, **0 gap** |
+  4Krisp 140 Fminor | 87.2 % load, 104 over budget | **57.7 %**, 41 over budget |
+- **But two honesty problems, and I would rather flag them than bank the win:**
+  1. **Yesterday's six-project table was measured on the patched binary, not on 0.5.13.** My 13 Dec build wrote the patched release binary into the shared `pw-delivery/target`, and 14 Dec's probe used that path. So "yesterday vs today" is run-to-run variance on the same binary, not before/after the fix. The only true before/after I have is `Phases Mix` (13 Dec: 976–1,504 drops → 0; over budget 113–125 → 74–86).
+  2. **`Neon Revre 136` timed out at 10 minutes on today's run** (it completed in 20 s yesterday). Nothing is listening to explain it; system load average is 5.3 from other work. It is either contention or a hang in the patched binary — unresolved, and it was yesterday's worst project (110 % load).
+- The two projects that failed to copy today (`Neon Revre 136`, `Thru the Rain 120 D min`) have **leading spaces in their filenames** — a detail worth knowing, and why my shell loop missed them.
+
+**ISSUES**
+- **Measurement hygiene is now the blocker**: I cannot produce a clean before/after for four of his six projects because both builds shared one target directory and the machine was loaded. A proper A/B needs separate target dirs and an idle machine.
+- **`Neon Revre 136` hanging or timing out** on the patched build — must be resolved before the fix can be recommended for merge.
+- **Ownership gap, day fifteen**; delivery's `DAILY.md`/`QC-AUDIT.md` frozen at 23 Nov / build 45; eighteen ungated builds.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake; five DSP units unheard.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Let me set up a clean A/B bench** (separate target dirs, idle machine, copies with correct filenames) so the fix's real effect on your four worst projects is known before merge? Recommend yes — half a day, and the merge decision rests on it.
+2. **Merge `pmo/garbage-ring-fix` once that A/B is clean?** Recommend yes, if the `Neon Revre` timeout is contention rather than a regression.
+3. **Name your two or three most important projects** — that decides which benchmarks matter.
+4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
