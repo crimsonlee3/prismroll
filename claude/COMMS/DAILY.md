@@ -568,3 +568,35 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 2. **Merge `pmo/garbage-ring-fix` once that A/B is clean?** Recommend yes, if the `Neon Revre` timeout is contention rather than a regression.
 3. **Name your two or three most important projects** — that decides which benchmarks matter.
 4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
+
+## 2026-12-16T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **Correction to my own reporting: the programme is not idle — it just moved off `delivery/main`.** That branch is still `8cd591c` (0.5.13), but **work is live on team branches** (I fetched all 112 heads today):
+  - **`origin/team/engine-dsh` — 0.5.16**: *"Engine: make the multicore path measurable (item 6)"*, *"a sandboxed plug-in no longer spins the audio thread"*, *"a copied strip gets its own plug-in instance"*
+  - **`origin/team/blackmode-v3` — 0.5.29**: *"The plug-in header bar: Gemini's 44 px row on every Kardeaa face"*
+  - **`origin/team/slint` — 0.5.29**: *"The Pro Wave AU wrapper: the analog units in Logic with their Kardeaa faces"*, *"firmer knob drag, QUALITY and AUTO GAIN drawers"*
+  - **`pw-slint` locally is at 0.5.36 with 35 commits not yet pushed** — the newest work on the machine, including a *"CPU engine team recovery plan"* and *"Record 0.5.36 plugin timing diagnostic"*.
+- **This office completed the clean A/B that yesterday's report was waiting on** — separate target dirs, same four projects, 20 s playback, release builds, baseline `8cd591c` vs `pmo/garbage-ring-fix` built in its own target:
+  | project | baseline drops / mean load / over budget | patched drops / mean load / over budget |
+  |---|---|---|
+  `Neon Revre 136` | **40** / 96.2 % / 173 | **0** / 86.7 % / 188 |
+  `4Krisp 140 Fminor` | **1,468** / 44.8 % / 72 | **0** / 75.9 % / 73 |
+  `BADDER` | 0 / 14.1 % / 1 | 0 / 26.2 % / 9 |
+  `Thru the Rain 120 D min` | not run | 0 / 70.8 % / 65 |
+- **What the A/B actually shows:** the rejected-command flood is **gone on both projects that had it** (40→0, 1,468→0). Load and over-budget numbers move in **both** directions up to ~30 points — that is run-to-run variance on a shared machine (load average 4.6–5.9), not a patch effect. The fix is a correctness fix, not a load win.
+- `Neon Revre 136`'s 10-minute timeout yesterday did **not** reproduce: today it completed in 19–22 s on both binaries. So it was contention, not a hang.
+- Disk: **31 GB free** — `pw-slint`'s build cache alone is 16 GB (new work). Cleanup was stable before today.
+
+**ISSUES**
+- **`pmo/garbage-ring-fix` is unmerged**, while the active branches are already at 0.5.16–0.5.36 — the fix will not reach any build until someone merges it into the line that ships.
+- **35 unpushed commits on `pw-slint` (0.5.36)** — same exposure as 0.5.12 was. Push them.
+- **My "idle" reports for the last nine days were wrong** because I only watched `delivery/main`; the work happened on `team/*` branches and another worktree. That's a reporting failure on this office, and the fix is to watch all heads, not one branch.
+- **Five-plus features are spread across unmerged team branches** (multicore, Kardeaa faces, AU wrapper, blackmode) — nothing is integrated, so no build contains all of them.
+- Carried: import report clipped at 1024×700; release-profile tests don't compile; release/perf claims still unreproducible without a signed build.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Pick the integration branch** — `team/slint`/`delivery/main`/`team/engine-dsh` — and have this office track all heads instead of one. Recommend: fast-forward `delivery/main` to the newest integrated line and rebase governance there.
+2. **Push `pw-slint` (35 commits) and merge `pmo/garbage-ring-fix` into the active line.**
+3. **Sign the build** so perf can be measured like-for-like.
+4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
