@@ -600,3 +600,24 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 2. **Push `pw-slint` (35 commits) and merge `pmo/garbage-ring-fix` into the active line.**
 3. **Sign the build** so perf can be measured like-for-like.
 4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
+
+## 2026-12-17T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new commits on any of the 112 heads in 24 hours** (newest across all branches is this office's 16 Dec daily `cdc01b26`; delivery/main still `8cd591c` 0.5.13; the newest team branches are from 14 Dec). `pw-slint` still holds **35 unpushed commits (0.5.36)**; `pmo/garbage-ring-fix` still unmerged.
+- **A new team-branch build appeared in Downloads**: `ProWave-BlackMode-v3-1214.zip` (14 Dec, 58 MB) alongside earlier BlackMode round builds — i.e. a build from `team/blackmode-v3` was produced and handed over **outside this office's gate**. I cannot state its version or hash without opening it; it is the first build from a team branch rather than the integration line.
+- The only CI build is `builds/pro-wave @ 69700f4d`, which is just my docs-only daily commit — not new app code.
+- **Disk pressure is back**: **20 GB free, 98 % used** (was 97 GB free on 1 Dec). The cause is build caches from the new work: `pw-slint/target` **16 GB**, `pw-logicimport2` 7.1 GB, `pw-delivery` 4.1 GB. A repeat of the Nov disk-full failure is plausible if nothing is pruned.
+
+**ISSUES**
+- **The programme has stopped on every branch** — 24 h with zero commits after a burst. Either everyone is blocked on an integration decision or the active sessions ended; either way nothing is moving toward a build.
+- **Five unintegrated features** (multicore `engine-dsh`, `slint` AU wrapper, Kardeaa faces, blackmode) plus **35 unpushed commits** and an unmerged fix — the longer this sits, the more likely a merge collision like the ones that cost days earlier.
+- **Ungated team-branch build in Downloads** (BlackMode v3) — the gate is being bypassed not just by `delivery/main` now but by team handoffs.
+- **Disk at 98 %** — 20 GB free with three large build caches; needs pruning before the next parallel build round.
+- Carried: import report clipped at 1024×700; release-profile tests don't compile; perf claims unreproducible without a signed build.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Prune the 16 GB `pw-slint` build cache (and the 7 GB `pw-logicimport2` one) to free ~23 GB?** Recommend yes — same rule as last time: cargo regenerates them.
+2. **Push `pw-slint` (35 commits) and merge `pmo/garbage-ring-fix` into the active line** — recommend yes, before any more work starts.
+3. **Pick one integration branch** so the five feature branches have a destination, and stop team-branch builds bypassing the gate.
+4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
