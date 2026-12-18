@@ -621,3 +621,21 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 2. **Push `pw-slint` (35 commits) and merge `pmo/garbage-ring-fix` into the active line** — recommend yes, before any more work starts.
 3. **Pick one integration branch** so the five feature branches have a destination, and stop team-branch builds bypassing the gate.
 4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
+
+## 2026-12-18T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new commits on any head in 24 hours** — newest across all 112 heads is still this office's 17 Dec daily. `delivery/main` at `8cd591c` (0.5.13), newest team branch 14 Dec, `pw-slint` still **35 unpushed commits (0.5.36)**, `pmo/garbage-ring-fix` still unmerged.
+- **The disk was about to repeat the November failure: 16 GB free, 99 % used.** This office pruned the three cargo build caches that caused it — `pw-slint/target` 15.7 GB, `pw-logicimport2/target` 6.5 GB, `pw-delivery/target` 3.5 GB — each verified as a cargo build tree first. **Free space 18.6 → 43.6 GB (95 % used).** No source, assets, projects or music touched. Same rule as 1 Dec: cargo regenerates them.
+- No new builds; the last team-branch build remains `ProWave-BlackMode-v3-1214.zip` from 14 Dec.
+
+**ISSUES**
+- **Nothing has shipped for 12 days** since 0.5.13. Code exists on 5+ branches (multicore, slint, blackmode, Kardeaa faces) but none is integrated, 35 commits sit unpushed, and the one-constant fix I measured and verified is unmerged. This is now a stall, not a quiet week.
+- **Disk was at 99 %** and is only at 95 % after pruning — the drive itself is nearly full (814 GB of 926 used), independent of our caches. Worth a separate look at non-workspace usage.
+- **`pmo/garbage-ring-fix` unmerged**; **35 unpushed commits on `pw-slint`**; **`ProWave-BlackMode-v3-1214.zip` ungated**.
+- Carried: import report clipped at 1024×700; release-profile tests don't compile; perf claims unreproducible without a signed build; five DSP units unheard.
+
+**DECISIONS NEEDED FROM TRAVEN** (unchanged; none are PMO's to make)
+1. **Pick the integration branch and order the merges** — recommend `delivery/main` fast-forwarded to the newest integrated line, `pmo/garbage-ring-fix` first (measured), `pw-slint` pushed, then multicore.
+2. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Blocked on this for three weeks.
+3. **Sign the macOS build** so performance can be measured like-for-like.
