@@ -26,3 +26,5 @@ Thumbs.db
 /crates/target
 qc-out/
 crates/prowave-au/ProWaveAnalog.component/Contents/MacOS/ProWaveAnalog
+__pycache__/
+*.pyc

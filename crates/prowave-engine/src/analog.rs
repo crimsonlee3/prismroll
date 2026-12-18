@@ -138,7 +138,11 @@ pub mod idx {
 /// FET 76: the stepped attack, fastest last, from 0.8 ms to 20 µs (conversion table 1b).
 pub const FET_ATTACK_MS: [f32; 7] = [0.8, 0.44, 0.24, 0.13, 0.07, 0.04, 0.02];
 /// FET 76: the stepped release, slowest first, from 1.1 s to 50 ms (conversion table 1b).
-pub const FET_RELEASE_MS: [f32; 7] = [1_100.0, 560.0, 285.0, 145.0, 74.0, 38.0, 50.0];
+/// Release knob 1..7 base times in ms, fitted to the 1176LN #2 release-knob set
+/// (Access Analog 2026-12-17): stop 1 fastest measured 1207/2229 ms (63/90 %), as-loaded
+/// (5) 337/1269 ms, stop 7 158/1061 ms.  The stop-1 63 % here is the closest the
+/// two-stage blend reaches.
+pub const FET_RELEASE_MS: [f32; 7] = [650.0, 461.4, 327.5, 232.5, 165.0, 85.2, 44.0];
 /// FET 76: the stepped ratio positions: 4, 8, 12, 20 and All (all buttons in).
 pub const FET_RATIOS: [f32; 5] = [4.0, 8.0, 12.0, 20.0, 20.0];
 /// FET 76: the ratio names on the five buttons.
@@ -532,6 +536,27 @@ pub(crate) struct Fet {
     quality: usize,
     /// A.5: the level-matching stage between the gain reduction and the manual output trim.
     auto: AutoGain,
+    // Fitted constants (DEEPSEEK-1176 pass 1, 2026-12-16). Defaults are the pass-1
+    // constants; the FETFIT_* environment overrides exist only for the fitting run.
+    threshold_db: f32,
+    slope_scale: f32,
+    input_drive_db: f32,
+    release_fast: f32,
+    release_slow: f32,
+    slow_base: f32,
+    slow_drive: f32,
+    slow_duration: f32,
+    hold_s: f32,
+    stage_bias: f32,
+    release_scale: f32,
+    knee_db: f32,
+    /// Pre-FET input stage drive and bias (0 drive = identity).
+    pre_drive: f32,
+    pre_bias: f32,
+    /// Release knob 1..7 base times (ms), overrideable while fitting.
+    release_table: [f32; 7],
+    /// Fixed part of the slow release stage (s), overrideable while fitting.
+    slow_floor_s: f32,
     /// The sidechain's time constants, at the oversampled rate.
     coeff_attack: f32,
     coeff_release_fast: f32,
@@ -558,22 +583,65 @@ pub(crate) struct Fet {
 /// FET 76's circuit constants, from the delivered model (`FET76Dsp.h`).
 const FET_RS_OVER_RON: f32 = 22.0;
 const FET_VP_NORM: f32 = 30.0;
-const FET_THRESHOLD_DB: f32 = -18.0;
-const FET_CURVATURE: f32 = 0.008;
+/// DEEPSEEK-1176 pass-1 fit (2026-12-16, UA 1176LN input 24/output 24/ratio 4/attack 3/
+/// release 5): threshold, soft knee, ratio law and the stage's own constants below were
+/// fitted to the measured table. Only that one setting is measured; the other knob
+/// positions are marked unfitted (see the handoff).
+const FET_THRESHOLD_DB: f32 = -17.5;
+const FET_CURVATURE: f32 = 0.05;
+/// Soft-knee width in dB (no reduction below -w/2, full slope above +w/2).
+const FET_KNEE_DB: f32 = 4.0;
+/// The input knob's drive at engine 0 dB (the capture's input 24): onset lands at the
+/// hardware's -26.3 dBFS (GR 1 dB), the handoff's fit parameter "input drive".
+const FET_INPUT_DRIVE_DB: f32 = 7.0;
+/// The open-loop ratio law's scale (the fitted ratio law above the knee: ~5–6:1, not the
+/// plain 4:1). Per ratio button the law is different: on the hardware a higher ratio moves
+/// the compression onset UP and flattens the output slope (unit #2 ratio set, 2026-12-17).
+const FET_SLOPE_SCALE: f32 = 1.1625;
+/// Per ratio index (4, 8, 12, 20, ALL): the open-loop slope scale, the threshold shift in
+/// dB, curvature, stage drive, stage bias, release scale, attack scale, ratio and the
+/// attack-time scale. Fitted against the 1176LN #2 ratio set where measured; the ALL column
+/// is the 2-1176 stand-in shape (the real LN all-buttons is not captured yet).
+const FET_RATIO_COUNT: usize = 5;
+const FET_RATIO_SLOPE_TAB: [f32; FET_RATIO_COUNT] = [1.425, 1.525, 2.15, 2.85, 0.052];
+const FET_RATIO_THRESH_SHIFT_TAB: [f32; FET_RATIO_COUNT] = [0.0, 2.75, 4.4, 6.1, 5.6];
+const FET_RATIO_CURV_TAB: [f32; FET_RATIO_COUNT] = [0.065, 0.09, 0.23, 0.17, FET_CURVATURE * 3.0];
+const FET_RATIO_DRIVE_TAB: [f32; FET_RATIO_COUNT] =
+    [0.36, 0.88, 0.70, 0.69, FET_STAGE_DRIVE * 2.6];
+const FET_RATIO_BIAS_TAB: [f32; FET_RATIO_COUNT] = [0.11, 0.02, 0.02, 0.0, FET_STAGE_BIAS];
+const FET_RATIO_KNEE_TAB: [f32; FET_RATIO_COUNT] = [4.0, 1.0, 1.0, 2.0, 4.0];
+/// Pre-FET input-stage colour per ratio (fitted per ratio against the 1176LN #2 set).
+const FET_RATIO_PREDRIVE_TAB: [f32; FET_RATIO_COUNT] = [0.12, 0.18, 0.18, 0.18, 0.0];
+const FET_RATIO_PREBIAS_TAB: [f32; FET_RATIO_COUNT] = [0.17, 0.09, 0.09, 0.25, 0.1];
+const FET_RATIO_RELEASE_TAB: [f32; FET_RATIO_COUNT] = [1.0, 1.0, 1.0, 1.0, 2.8];
+const FET_RATIO_ATTACK_TAB: [f32; FET_RATIO_COUNT] = [1.0, 1.0, 1.0, 1.0, 0.40];
+/// The stepped release table's scale at ratio 4 (the pass-1 capture's release 5 → 74 ms
+/// base × 2 = the measured 300/1300 ms burst).
+const FET_RELEASE_SCALE: f32 = 1.0;
 /// FET 76: the programme-dependent release, as multiples of the stepped release time — a fast
 /// stage for short hits, and a slow stage the detector leans on as gain reduction is held
 /// longer and harder (the brief's targets: ~250 ms on a short burst, ~450 ms on a sustained
 /// one, at the reference's default knob).
-const FET_RELEASE_FAST_FACTOR: f32 = 1.7;
-const FET_RELEASE_SLOW_FACTOR: f32 = 6.0;
+const FET_RELEASE_FAST_FACTOR: f32 = 1.05;
+const FET_RELEASE_SLOW_FACTOR: f32 = 1.5;
+/// Fixed part of the slow release stage in seconds: the part that does not follow the
+/// release knob (the hardware's 90 % time moves far less than its 63 % time across the
+/// knob: 1061 -> 1269 -> 2229 ms against 158 -> 337 -> 1207 ms). 0 = the old proportional
+/// behaviour; the release-knob fit may raise it.
+const FET_RELEASE_SLOW_FLOOR_S: f32 = 0.6;
 /// The slow stage's share: base, per 20 dB of held reduction, per 1.5 s of holding.
-const FET_SLOW_SHARE_BASE: f32 = 0.10;
-const FET_SLOW_SHARE_DRIVE: f32 = 0.10;
-const FET_SLOW_SHARE_DURATION: f32 = 0.60;
+const FET_SLOW_SHARE_BASE: f32 = 0.0;
+const FET_SLOW_SHARE_DRIVE: f32 = 0.005;
+const FET_SLOW_SHARE_DURATION: f32 = 0.45;
 /// How long the detector must hold gain reduction for the duration term to saturate.
-const FET_HOLD_CHARGE_S: f32 = 1.5;
-const FET_STAGE_DRIVE: f32 = 0.37;
-const FET_STAGE_BIAS: f32 = 0.20;
+const FET_HOLD_CHARGE_S: f32 = 3.5;
+const FET_STAGE_DRIVE: f32 = 0.50;
+const FET_STAGE_BIAS: f32 = 0.15;
+/// Pre-FET input stage (the transformer + preamp colour of the 1176 before the attenuator;
+/// the H2 at high drive grows with the INPUT level, which only a stage before the gain
+/// reduction can produce). 0 drive = bypass (identity); fitted per the ratio set later.
+const FET_PRE_DRIVE: f32 = 0.0;
+const FET_PRE_BIAS: f32 = 0.1;
 const FET_DETECTOR_TAU: f32 = 8.0e-6;
 /// `mean(|sin|) → peak`: makes a full-scale sine read 0 dB at the detector.
 const FET_SINE_CALIBRATION: f32 = std::f32::consts::FRAC_PI_2;
@@ -638,7 +706,32 @@ impl Fet {
             smooth: 1.0 - (-1.0 / (0.02 * sr)).exp(),
             ratio: 4.0,
             curvature: FET_CURVATURE,
-            stage_drive: FET_STAGE_DRIVE,
+            stage_drive: std::env::var("FETFIT_DRIVE").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_STAGE_DRIVE),
+            threshold_db: std::env::var("FETFIT_THRESHOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_THRESHOLD_DB),
+            slope_scale: std::env::var("FETFIT_SLOPE").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_SLOPE_SCALE),
+            input_drive_db: std::env::var("FETFIT_INPUTDB").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_INPUT_DRIVE_DB),
+            release_fast: std::env::var("FETFIT_FAST").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_RELEASE_FAST_FACTOR),
+            release_slow: std::env::var("FETFIT_SLOW").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_RELEASE_SLOW_FACTOR),
+            slow_base: std::env::var("FETFIT_SB").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_SLOW_SHARE_BASE),
+            slow_drive: std::env::var("FETFIT_SD").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_SLOW_SHARE_DRIVE),
+            slow_duration: std::env::var("FETFIT_SDUR").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_SLOW_SHARE_DURATION),
+            hold_s: std::env::var("FETFIT_HOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_HOLD_CHARGE_S),
+            stage_bias: std::env::var("FETFIT_BIAS").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_STAGE_BIAS),
+            release_scale: std::env::var("FETFIT_RS").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_RELEASE_SCALE),
+            knee_db: std::env::var("FETFIT_KNEE").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_KNEE_DB),
+            pre_drive: std::env::var("FETFIT_PREDRIVE").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_PRE_DRIVE),
+            pre_bias: std::env::var("FETFIT_PREBIAS").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_PRE_BIAS),
+            release_table: {
+                let mut t = FET_RELEASE_MS;
+                if let Ok(sv) = std::env::var("FETFIT_RELTAB") {
+                    let v: Vec<f32> = sv.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if v.len() == 7 {
+                        t.copy_from_slice(&v);
+                    }
+                }
+                t
+            },
+            slow_floor_s: std::env::var("FETFIT_SLOWFLOOR").ok().and_then(|v| v.parse().ok()).unwrap_or(FET_RELEASE_SLOW_FLOOR_S),
             coeff_attack: 0.0,
             coeff_release_fast: 0.0,
             coeff_release_slow: 0.0,
@@ -662,28 +755,39 @@ impl Fet {
     /// buttons" is the parallel networks: a far higher sidechain gain, a faster attack, the
     /// summed release capacitors and the stage driven harder. It is not a relabelled 20:1.
     fn ratio_setup(index: usize) -> (f32, f32, f32, f32, f32) {
-        match index {
-            0 => (4.0, FET_CURVATURE, 1.0, 1.0, FET_STAGE_DRIVE),
-            1 => (8.0, FET_CURVATURE, 1.0, 1.0, FET_STAGE_DRIVE),
-            2 => (12.0, FET_CURVATURE, 1.0, 1.0, FET_STAGE_DRIVE),
-            3 => (20.0, FET_CURVATURE, 1.0, 1.0, FET_STAGE_DRIVE),
-            _ => (
-                40.0,
-                FET_CURVATURE * 3.0,
-                0.40,
-                2.8,
-                FET_STAGE_DRIVE * 2.6,
-            ),
-        }
+        let ratio = match index {
+            0 => 4.0,
+            1 => 8.0,
+            2 => 12.0,
+            3 => 20.0,
+            _ => 40.0,
+        };
+        (
+            ratio,
+            FET_RATIO_CURV_TAB[index],
+            FET_RATIO_ATTACK_TAB[index],
+            FET_RATIO_RELEASE_TAB[index],
+            FET_RATIO_DRIVE_TAB[index],
+        )
     }
 
     fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
         let index = pr[idx::fet::RATIO].round().clamp(0.0, 4.0) as usize;
         let (ratio, curvature, attack_scale, release_scale, stage_drive) = Self::ratio_setup(index);
+        // The FETFIT_* environment overrides take precedence only while fitting; the
+        // shipped constants are the per-ratio tables above.
+        let envf = |n: &str| std::env::var(n).ok().and_then(|v| v.parse::<f32>().ok());
         self.ratio = ratio;
-        self.curvature = curvature;
-        self.stage_drive = stage_drive;
-        self.in_target = gain(pr[idx::fet::INPUT]);
+        self.curvature = envf("FETFIT_CURVATURE").unwrap_or(curvature);
+        self.stage_drive = envf("FETFIT_DRIVE").unwrap_or(stage_drive);
+        self.stage_bias = envf("FETFIT_BIAS").unwrap_or(FET_RATIO_BIAS_TAB[index]);
+        self.pre_drive = envf("FETFIT_PREDRIVE").unwrap_or(FET_RATIO_PREDRIVE_TAB[index]);
+        self.pre_bias = envf("FETFIT_PREBIAS").unwrap_or(FET_RATIO_PREBIAS_TAB[index]);
+        self.slope_scale = envf("FETFIT_SLOPE").unwrap_or(FET_RATIO_SLOPE_TAB[index]);
+        self.threshold_db =
+            envf("FETFIT_THRESHOLD").unwrap_or(FET_THRESHOLD_DB + FET_RATIO_THRESH_SHIFT_TAB[index]);
+        self.knee_db = envf("FETFIT_KNEE").unwrap_or(FET_RATIO_KNEE_TAB[index]);
+        self.in_target = gain(pr[idx::fet::INPUT] + self.input_drive_db);
         self.out_target = gain(pr[idx::fet::OUTPUT]);
         self.auto.on = pr[idx::fet::AUTO_GAIN] >= 0.5;
         self.linked = pr[idx::fet::LINK] >= 0.5;
@@ -691,8 +795,9 @@ impl Fet {
         // conversion doc lists; the port needs no new control.
         let attack_sec =
             (fet_attack_ms(pr[idx::fet::ATTACK]) * 0.001 * attack_scale).max(1.0e-6);
-        let release_sec =
-            (fet_release_ms(pr[idx::fet::RELEASE]) * 0.001 * release_scale).max(1.0e-5);
+        let rel_step = pr[idx::fet::RELEASE].round().clamp(0.0, 6.0) as usize;
+        let release_sec = (self.release_table[rel_step] * 0.001 * release_scale * self.release_scale)
+            .max(1.0e-5);
         let quality = match pr[idx::fet::QUALITY].round().clamp(0.0, 2.0) as usize {
             0 => 2,
             1 => 4,
@@ -708,8 +813,10 @@ impl Fet {
         // longer than the measured 63 % time (loop gain = ratio).
         let attack_tau = (f64::from(ratio) * f64::from(attack_sec)).max(2.0 / rate);
         let release_tau = f64::from(release_sec).max(2.0 / rate);
-        let fast_tau = (f64::from(release_sec) * f64::from(FET_RELEASE_FAST_FACTOR)).max(2.0 / rate);
-        let slow_tau = (f64::from(release_sec) * f64::from(FET_RELEASE_SLOW_FACTOR)).max(2.0 / rate);
+        let fast_tau = (f64::from(release_sec) * f64::from(self.release_fast)).max(2.0 / rate);
+        let slow_tau = (f64::from(self.slow_floor_s)
+            + f64::from(release_sec) * f64::from(self.release_slow))
+        .max(2.0 / rate);
         self.coeff_attack = (1.0 - (-1.0 / (attack_tau * rate)).exp()) as f32;
         self.coeff_release_fast = (1.0 - (-1.0 / (fast_tau * rate)).exp()) as f32;
         self.coeff_release_slow = (1.0 - (-1.0 / (slow_tau * rate)).exp()) as f32;
@@ -746,17 +853,26 @@ impl Fet {
         w.clamp(0.0, ax).copysign(x)
     }
 
-    /// The single ended class A stage about an offset operating point, normalised to unity
-    /// small-signal gain.
+    /// The pre-FET input stage (transformer + preamp colour). Unity small-signal gain;
+    /// drive 0 is a bypass so an unfitted model is unchanged.
     #[inline]
-    fn class_a(x: f32) -> f32 {
-        let c = FET_STAGE_DRIVE * FET_STAGE_BIAS;
-        // tanh(c), a constant: it was a library call on every sample at the 4× rate; the
-        // reciprocal of the normalisation is a constant too, so a multiply replaces the
-        // per-call division (two of them per 4× sample pair).
-        const T: f32 = 0.07386521995067596;
-        const INV: f32 = 1.0 / (FET_STAGE_DRIVE * (1.0 - T * T));
-        ((FET_STAGE_DRIVE * x + c).tanh() - T) * INV
+    fn pre_stage(x: f32, d: f32, bias: f32) -> f32 {
+        if d <= 0.0 {
+            return x;
+        }
+        let c = d * bias;
+        let t = c.tanh();
+        ((d * x + c).tanh() - t) / (d * (1.0 - t * t))
+    }
+
+    /// The single ended class A stage about an offset operating point, normalised to unity
+    /// small-signal gain. Drive and bias come from the instance so the fit can move them
+    /// (bake the fitted numbers back into FET_STAGE_DRIVE / FET_STAGE_BIAS afterwards).
+    #[inline]
+    fn class_a(x: f32, d: f32, bias: f32) -> f32 {
+        let c = d * bias;
+        let t = c.tanh();
+        ((d * x + c).tanh() - t) / (d * (1.0 - t * t))
     }
 
     #[inline]
@@ -783,21 +899,33 @@ impl Fet {
             ratio,
             curvature,
             stage_drive,
+            stage_bias,
             env_fast,
             env_slow,
             charge,
             peak_gr,
+            threshold_db,
+            slope_scale,
+            slow_base,
+            slow_drive,
+            slow_duration,
+            hold_s,
+            knee_db,
+            pre_drive,
+            pre_bias,
             ..
         } = self;
         let linked = self.linked;
-        let slope = *ratio - 1.0;
+        let slope = (*ratio - 1.0) * *slope_scale;
         let (cu, au, ru_f, ru_s, du) =
             (*curvature, *coeff_attack, *coeff_release_fast, *coeff_release_slow, *coeff_detector);
         // One oversampled tick: the loop and its detectors run at 4x.
         let dt = 0.25 / self.sr.max(1.0);
+        let (stage_d, stage_b) = (*stage_drive, *stage_bias);
+        let (pre_d, pre_b) = (*pre_drive, *pre_bias);
         let (y_l, y_r) = os.process(xl, xr, &mut |a, b| {
-            let y0 = Fet::class_a(Fet::fet_node(a, u_drive[0]));
-            let y1 = Fet::class_a(Fet::fet_node(b, u_drive[1]));
+            let y0 = Fet::class_a(Fet::fet_node(Fet::pre_stage(a, pre_d, pre_b), u_drive[0]), stage_d, stage_b);
+            let y1 = Fet::class_a(Fet::fet_node(Fet::pre_stage(b, pre_d, pre_b), u_drive[1]), stage_d, stage_b);
             let p0 = y0.abs();
             let p1 = y1.abs();
             for ch in 0..2 {
@@ -809,18 +937,31 @@ impl Fet {
                 envelope[ch] += du * (peak - envelope[ch]);
                 let level_db =
                     20.0 * fast_log10(envelope[ch].max(1.0e-9)) + FET_SINE_CALIBRATION_DB;
-                let excess = level_db - FET_THRESHOLD_DB;
-                let target = if excess > 0.0 {
-                    slope * excess * (1.0 + cu * excess)
+                let excess = level_db - *threshold_db;
+                // Soft knee: no reduction below -w/2, full slope above +w/2, quadratic
+                // between. w = 0 is the hard knee the earlier constants had.
+                let w_knee = *knee_db;
+                let sk = if w_knee <= 1.0e-4 {
+                    excess.max(0.0)
+                } else if excess >= 0.5 * w_knee {
+                    excess
+                } else if excess <= -0.5 * w_knee {
+                    0.0
+                } else {
+                    let t = excess + 0.5 * w_knee;
+                    t * t / (2.0 * w_knee)
+                };
+                let target = if sk > 0.0 {
+                    slope * sk * (1.0 + cu * sk)
                 } else {
                     0.0
                 };
                 // The programme-dependent release: the slow reservoir's share grows with how
                 // long and how hard the loop has held reduction; a short hit rides the fast
                 // one.
-                let w = (FET_SLOW_SHARE_BASE
-                    + FET_SLOW_SHARE_DRIVE * (peak_gr[ch] / 20.0).clamp(0.0, 1.0)
-                    + FET_SLOW_SHARE_DURATION * (charge[ch] / FET_HOLD_CHARGE_S).clamp(0.0, 1.0))
+                let w = (*slow_base
+                    + *slow_drive * (peak_gr[ch] / 20.0).clamp(0.0, 1.0)
+                    + *slow_duration * (charge[ch] / *hold_s).clamp(0.0, 1.0))
                 .clamp(0.0, 0.9);
                 if target > gr_db[ch] {
                     gr_db[ch] = (gr_db[ch] + au * (target - gr_db[ch])).clamp(0.0, *max_gr_db);
@@ -833,8 +974,13 @@ impl Fet {
                     env_slow[ch] += ru_s * (st - env_slow[ch]);
                     gr_db[ch] = (env_fast[ch] + env_slow[ch]).clamp(0.0, *max_gr_db);
                 }
-                charge[ch] = if target > 1.0 {
-                    (charge[ch] + dt).min(FET_HOLD_CHARGE_S)
+                // Hold accrual from the ACTUAL reduction, not the open-loop target:
+                // the target is large whenever the detector is above the threshold, so a
+                // hard ratio button charged the slow stage even while the loop held only a
+                // dB or two (the ratio 8/12/20 releases came out far too fast because of
+                // it). The brief's "the seconds the loop has held reduction" is gr_db.
+                charge[ch] = if gr_db[ch] > 1.0 {
+                    (charge[ch] + dt).min(*hold_s)
                 } else {
                     (charge[ch] - dt * 0.5).max(0.0)
                 };
@@ -2086,9 +2232,9 @@ mod tests {
             "linked: the quiet right must duck too (on {lr_on:.1} vs off {lr_off:.1} dBFS)"
         );
         // Free: the quiet right stays at its own input level (a -40 dBFS peak sine reads
-        // -43 dBFS RMS); no reduction on that side.
+        // -43 dBFS RMS) plus the unit's input drive (+7 dB); no reduction on that side.
         assert!(
-            (lr_off - (-43.0)).abs() < 2.0,
+            (lr_off - (-43.0 + f64::from(FET_INPUT_DRIVE_DB))).abs() < 2.0,
             "free: the quiet right passes untouched, got {lr_off:.1} dBFS"
         );
         // The loud left is reduced in both modes.
@@ -2101,8 +2247,9 @@ mod tests {
     #[test]
     fn auto_gain_level_matches_the_input() {
         let kind = crate::fx::FxKind::Fet76;
-        // A hot (-12 dBFS RMS) sine: about 10 dB of gain reduction at the defaults, which
-        // Auto Gain's +12 dB ceiling can recover.
+        // A hot (peak -9 dBFS) sine: with the fitted defaults the low-level gain is +7 dB
+        // and the reduction takes the output ~8 dB under the input, inside Auto Gain's
+        // +12 dB ceiling.
         let amp = 10f32.powf(-9.0 / 20.0);
         let gain_with = |ag: f32| {
             let mut fx = crate::fx::Fx::new(
@@ -2280,17 +2427,22 @@ mod tests {
 
     #[test]
     fn fet_defaults_are_flat_below_threshold_and_the_stepped_times_follow_the_table() {
-        // The conversion table's stepped times: 1 = 0.8 ms … 7 = 20 µs, and 1 = 1.1 s … 7 = 50 ms.
+        // The stepped tables: attack 1 = 0.8 ms … 7 = 20 µs; release 1 = slowest … 7 = fastest
+        // (re-fitted to the 1176LN #2 release set, 2026-12-17).
+        // The stepped tables: attack 1 = 0.8 ms … 7 = 20 µs; release 1 = slowest … 7 = fastest
+        // (fitted to the 1176LN #2 release-knob set, 2026-12-17).
         assert_eq!(fet_attack_ms(0.0), 0.8);
         assert_eq!(fet_attack_ms(6.0), 0.02);
         assert!(fet_attack_ms(0.0) > fet_attack_ms(3.0) && fet_attack_ms(3.0) > fet_attack_ms(6.0));
-        assert_eq!(fet_release_ms(0.0), 1_100.0);
-        assert_eq!(fet_release_ms(6.0), 50.0);
+        assert_eq!(fet_release_ms(0.0), 650.0);
+        assert_eq!(fet_release_ms(6.0), 44.0);
+        assert!(fet_release_ms(0.0) > fet_release_ms(3.0) && fet_release_ms(3.0) > fet_release_ms(6.0));
         assert_eq!(fet_ratio(0.0), 4.0);
         assert_eq!(fet_ratio(4.0), 20.0);
-        // A quiet signal is not touched: the threshold is fixed at 0 dBFS.
+        // A quiet signal is not compressed: below the threshold it gets only the fitted
+        // input drive (the face's input 24 sits at engine 0 dB + FET_INPUT_DRIVE_DB).
         let quiet = tone_gain_db(crate::fx::FxKind::Fet76, &[], 1_000.0, 0.02);
-        assert!(quiet.abs() < 0.1, "{quiet}");
+        assert!((quiet - FET_INPUT_DRIVE_DB).abs() < 0.1, "{quiet}");
     }
 
     #[test]
@@ -2319,14 +2471,20 @@ mod tests {
             0.25,
         );
         assert!((out - in_only - 20.0).abs() < 0.7, "output {out:.1}, input {in_only:.1}");
-        // "All" is the hardest button. Below the ceiling the ratios order themselves; at 20 dB
-        // into the threshold both the 12:1 network and All sit on the 27 dB ceiling, so the
-        // comparison is made at the panel's own drive.
-        let all = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::RATIO, 4.0)], 1.0);
-        let twelve = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::RATIO, 2.0)], 1.0);
+        // Unit #2 (Access Analog 2026-12-17) at full drive, GR at 0 dBFS: the higher ratio
+        // buttons move the onset UP and flatten the curve, so the reduction at 0 dBFS goes
+        // DOWN: 24.1 / 23.7 / 23.4 / 22.4 dB for 4 / 8 / 12 / 20. All-buttons (the 2-1176
+        // stand-in, ratio knob ALL) sits near 17.8 dB at 0 dBFS and still under the ceiling.
         let four = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::RATIO, 0.0)], 1.0);
-        assert!(all > twelve && twelve > four, "{all} / {twelve} / {four}");
-        assert!(all <= 27.3, "{all}");
+        let eight = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::RATIO, 1.0)], 1.0);
+        let twelve = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::RATIO, 2.0)], 1.0);
+        let twenty = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::RATIO, 3.0)], 1.0);
+        let all = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::RATIO, 4.0)], 1.0);
+        assert!(
+            four > eight && eight > twelve && twelve > twenty,
+            "the ratio buttons flatten the curve at full drive: {four:.1} / {eight:.1} / {twelve:.1} / {twenty:.1}"
+        );
+        assert!(all < four && all <= 27.3, "all-buttons {all:.1}");
     }
 
     #[test]
@@ -2907,7 +3065,7 @@ mod fast_math_tests {
         let x: f32 = 0.3;
         let full = ((super::FET_STAGE_DRIVE * x + c).tanh() - c.tanh())
             / (super::FET_STAGE_DRIVE * (1.0 - c.tanh() * c.tanh()));
-        assert!((super::Fet::class_a(x) - full).abs() < 1e-6);
+        assert!((super::Fet::class_a(x, super::FET_STAGE_DRIVE, super::FET_STAGE_BIAS) - full).abs() < 1e-6);
         let u = 0.75f32 * (x + 0.16);
         let y0 = (0.75f32 * 0.16).tanh();
         let full = (u.tanh() - y0) / (0.75 * (1.0 - y0 * y0));
