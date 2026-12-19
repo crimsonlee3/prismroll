@@ -639,3 +639,24 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 1. **Pick the integration branch and order the merges** — recommend `delivery/main` fast-forwarded to the newest integrated line, `pmo/garbage-ring-fix` first (measured), `pw-slint` pushed, then multicore.
 2. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Blocked on this for three weeks.
 3. **Sign the macOS build** so performance can be measured like-for-like.
+
+## 2026-12-19T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **One commit in 24 hours, and it is not on the shipping line**: `origin/team/blackmode-v3` → **`6ee87f15`** (18 Dec 09:20 KST), *"Engine: 1176LN (KA-76LN) fitted to the unit #2 ratio/release/pre-stage data"*. CI built that branch as `builds/blackmode-v3 @ 13d24cac`.
+  - The branch is **149 commits ahead of `delivery/main`**, still version **0.5.29**, and carries the Kardeaa face/header work plus the AU wrapper (`d932a497`). None of it is on `delivery/main`.
+- **`delivery/main` and `pro-wave` are unchanged** except my 18 Dec daily. `pw-slint` still holds **35 unpushed commits (0.5.36)**; `pmo/garbage-ring-fix` still unmerged.
+- **A new download**: `Our_DAW_Stock_Plugin_Mockups.zip` (18 Dec 08:43) — a design delivery, not a build.
+- Disk after yesterday's prune holds at **39 GB free, 96 % used**.
+
+**ISSUES**
+- **The integration gap is 149 commits wide on one team branch alone** (blackmode-v3), plus `pw-slint`'s 35 unpushed, plus multicore on `engine-dsh`, plus the measured garbage-ring fix. The work is being done on side branches faster than anything reaches the line that ships — that is the single structural problem of the programme right now.
+- **Three team builds are ungated** (BlackMode 1214, BlackMode 1218, plus the earlier ones); no audit, no signature, no installed build since 0.5.11.
+- **The new 1176LN engine work is unheard and unverified** — "fitted to the unit #2 ratio/release/pre-stage data" is a DSP claim from a commit message, not a measurement I've seen.
+- **No Pro Wave app is installed**; the last signed artefact remains build 45 (`0c512ce`, `05502d30…`).
+- Carried: import report clipped at 1024×700; release-profile tests don't compile; perf claims unreproducible without a signed build; five DSP units unheard.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Choose the integration line and let this office merge into it** — recommend `delivery/main` receives, in order: `pmo/garbage-ring-fix`, then the blackmode-v3 line (149 commits), then `pw-slint` once pushed. Until that happens every team is building on a branch nobody ships.
+2. **Push `pw-slint` (35 commits)** — same exposure as 0.5.12 was.
+3. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
