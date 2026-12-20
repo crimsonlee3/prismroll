@@ -660,3 +660,21 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 1. **Choose the integration line and let this office merge into it** — recommend `delivery/main` receives, in order: `pmo/garbage-ring-fix`, then the blackmode-v3 line (149 commits), then `pw-slint` once pushed. Until that happens every team is building on a branch nobody ships.
 2. **Push `pw-slint` (35 commits)** — same exposure as 0.5.12 was.
 3. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
+
+## 2026-12-20T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new commits anywhere in 24 hours** — the newest code commit on any head is still blackmode-v3's `6ee87f15` from 18 Dec; `delivery/main` `8cd591c` (0.5.13); `pw-slint` still **35 unpushed (0.5.36)**; `pmo/garbage-ring-fix` unmerged.
+- **The disk hit 99 % again (12 GB free) — this time from hidden build caches.** New teams have been building into dotted target dirs the earlier `*/target` sweep never matched: `.target-slint` **20.0 GB**, `.target-stockui` 5.6 GB, `.target-engine` 2.9 GB, `.target-release-engine` 1.0 GB. This office verified each as a cargo tree and pruned them: **12.2 → 39.0 GB free (96 % used)**. Nothing else touched.
+- Note for future sweeps: the caches now live as `.<name>` in the workspace root, so a plain `*/target` glob will miss them — the pattern must include `.target-*`.
+
+**ISSUES**
+- **Third disk rescue in three weeks.** Cargo caches keep refilling the drive to 99 %; each rebuild is 5–20 GB per team. A standing rule is needed: teams delete their target dir when they finish, or build to one shared cache.
+- **Still nothing integrated** — 149 commits on blackmode-v3, 35 unpushed on pw-slint, multicore on engine-dsh, the measured ring fix unmerged; no build since 0.5.11; no app installed.
+- **No commits for 24 h on any branch.**
+- Carried: import report clipped at 1024×700; release-profile tests don't compile; perf claims need a signed build; five DSP units unheard.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Make the merge happen** — recommend `delivery/main` receives `pmo/garbage-ring-fix`, then blackmode-v3 (149 commits), then `pw-slint` after pushing its 35 commits. I can do the merges now if you say so.
+2. **Push `pw-slint` (35 commits)** — third day unpushed.
+3. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
